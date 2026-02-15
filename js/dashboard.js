@@ -1,8 +1,5 @@
 let currentUser = null;
 let pollerId = null;
-let pendingTeamId = null;
-const RAZORPAY_KEY_ID = "rzp_test_S3HHQ9F3z9Kxyh";
-const RAZORPAY_PLAN_ID = "plan_S3IG0yfEJEuvH3";
 
 document.addEventListener("DOMContentLoaded", async () => {
   currentUser = await checkAuth();
@@ -24,12 +21,10 @@ function updateUserInterface() {
   document.getElementById("user-avatar").textContent = initial;
   document.getElementById("user-info").textContent = fullName;
 
-  document.getElementById(
-    "welcome-title"
-  ).textContent = `Welcome back, ${fullName}!`;
-  document.getElementById(
-    "welcome-subtitle"
-  ).textContent = `Ready to collaborate? ${email}`;
+  document.getElementById("welcome-title").textContent =
+    `Welcome back, ${fullName}!`;
+  document.getElementById("welcome-subtitle").textContent =
+    `Ready to collaborate? ${email}`;
 }
 
 async function loadTeams() {
@@ -158,7 +153,7 @@ document
         .from("teams")
         .insert([
           {
-            name: teamName
+            name: teamName,
           },
         ])
         .select();
@@ -173,11 +168,15 @@ document
         setTimeout(() => enterTeam(data[0].id, "admin"), 500);
       }
     } catch (error) {
-      console.error("Error creating team (Detailed):", JSON.stringify(error, null, 2));
+      console.error(
+        "Error creating team (Detailed):",
+        JSON.stringify(error, null, 2),
+      );
       console.error(error);
       showToast(
-        "Error creating team: " + (error.message || error.code || "Unknown Error"),
-        "error"
+        "Error creating team: " +
+        (error.message || error.code || "Unknown Error"),
+        "error",
       );
     }
   });
@@ -198,7 +197,7 @@ document
         {
           team_id: teamId,
           user_id: currentUser.id,
-          role: "member"
+          role: "member",
         },
       ]);
 
@@ -260,41 +259,19 @@ async function enterTeam(teamId, knownRole = null) {
       }
     }
 
-    const { data: subCheck, error: subError } = await supabase.functions.invoke('check-subscription', {
-      body: {
-        team_id: teamId,
-        user_id: currentUser.id 
-      }
-    });
-
-    console.log("Raw Sub Check Response:", subCheck); 
-
-    if (subError) {
-      console.error("Error checking subscription:", subError);
-      alert("Unable to verify subscription status.");
-      return;
-    }
-
-    console.log("Subscription Check:", subCheck, "Role:", role);
 
     if (role === "admin") {
       window.location.href = `admin_dashboard.html?teamId=${teamId}`;
       return;
     }
 
-    if ((!subCheck || !subCheck.active)) {
-      console.log("Blocking access: Subscription inactive.");
-      pendingTeamId = teamId;
-      $("#paymentModal").modal("show");
-      return;
-    }
-
+    // Subscription check removed. Allowing access to all members.
     window.location.href = `team_dashboard.html?teamId=${teamId}`;
   } catch (error) {
     if (error.code === "PGRST116") {
       console.warn(
         "Member not found in team_members, defaulting to member view or retrying...",
-        error
+        error,
       );
 
       window.location.href = `team_dashboard.html?teamId=${teamId}`;
@@ -312,87 +289,3 @@ window.addEventListener("beforeunload", () => {
   }
 });
 
-document.getElementById("pay-now-btn").addEventListener("click", async () => {
-  if (!pendingTeamId) return;
-
-  if (!window.Razorpay) {
-    showToast("Razorpay SDK not loaded. Please refresh.", "error");
-    return;
-  }
-
-  const payBtn = document.getElementById("pay-now-btn");
-  const originalText = payBtn.textContent;
-  payBtn.textContent = "Creating Subscription...";
-  payBtn.disabled = true;
-
-  const subscriptionId = await createSubscriptionViaEdgeFunction(
-    RAZORPAY_PLAN_ID
-  );
-
-  if (!subscriptionId) {
-    payBtn.textContent = originalText;
-    payBtn.disabled = false;
-    return;
-  }
-
-  const options = {
-    key: RAZORPAY_KEY_ID,
-    subscription_id: subscriptionId,
-    name: "Team Task Manager",
-    description: "Monthly Subscription (₹5/month)",
-    image: "https://cdn-icons-png.flaticon.com/512/476/476863.png",
-    handler: function (response) {
-      console.log("Subscription Success:", response);
-      showToast("Payment received. Activating subscription...", "info");
-      setTimeout(() => enterTeam(pendingTeamId), 5000); 
-    },
-    prefill: {
-      name: currentUser?.user_metadata?.full_name || "",
-      email: currentUser?.email || "",
-    },
-    theme: {
-      color: "#337ab7",
-    },
-  };
-
-  const rzp1 = new Razorpay(options);
-  rzp1.on("payment.failed", function (response) {
-    console.error(response.error);
-    showToast("Payment Failed: " + response.error.description, "error");
-    payBtn.textContent = originalText;
-    payBtn.disabled = false;
-  });
-
-  rzp1.open();
-});
-
-async function createSubscriptionViaEdgeFunction(planId) {
-  try {
-    const { data, error } = await supabase.functions.invoke(
-      "create-subscription",
-      {
-        body: {
-          plan_id: planId,
-          team_id: pendingTeamId,
-          user_id: currentUser.id,
-          email: currentUser?.email,
-          name: currentUser?.user_metadata?.full_name
-        },
-      }
-    );
-
-    if (error) throw error;
-
-    return data.subscription_id;
-  } catch (error) {
-    console.error("Subscription Creation Failed:", error);
-    if (error.message.includes("FunctionsFetchError")) {
-      alert(
-        "Edge Function Error: Ensure you have deployed the function 'create-subscription'.\n\nFallback: Check console for more details."
-      );
-    } else {
-      showToast("Error creating subscription: " + error.message, "error");
-    }
-    return null;
-  }
-}
